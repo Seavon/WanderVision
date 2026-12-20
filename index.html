@@ -1,25 +1,22 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v3</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision Live</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#10191e;color:white;font:15px system-ui}video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#10191e}header,footer{position:fixed;left:10px;right:10px;background:#102029df;padding:12px;border-radius:14px}header{top:max(10px,env(safe-area-inset-top))}footer{bottom:max(10px,env(safe-area-inset-bottom))}button,select{background:#29414c;color:white;border:1px solid #77939d;border-radius:8px;padding:9px;margin:2px}button:disabled{opacity:.5}input[type=range]{width:100%}small{display:block;color:#c6d8df;margin-top:5px}details{margin-top:8px}a{color:#8fe8ff}#record.active{background:#a52735}
+*{box-sizing:border-box}body{margin:0;background:#10191e;color:white;font:15px system-ui}video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:contain;background:#10191e}header,footer{position:fixed;left:10px;right:10px;background:#102029df;padding:12px;border-radius:14px}header{top:max(10px,env(safe-area-inset-top))}footer{bottom:max(10px,env(safe-area-inset-bottom))}button,select{background:#29414c;color:white;border:1px solid #77939d;border-radius:8px;padding:9px;margin:2px}button:disabled{opacity:.5}input[type=range]{width:100%}small{display:block;color:#c6d8df;margin-top:5px}details{margin-top:8px}a{color:#8fe8ff}
 </style></head><body>
 <video autoplay playsinline muted></video><canvas></canvas>
-<header><b>WanderVision v3</b> · <span id="heading">Compass unavailable</span><small id="status" role="status">Tap Start outdoors. Experimental overlay, not for navigation.</small></header>
+<header><b>WanderVision Live</b> · <span id="heading">Compass unavailable</span><small id="status" role="status">Tap Start outdoors. Experimental overlay, not for navigation.</small></header>
 <footer>
-<button id="start">Start camera &amp; GPS</button><button id="record" disabled>● Record</button><button id="load" disabled>Refresh roads</button>
-<div id="download"></div>
+<button id="start">Start camera &amp; GPS</button><button id="load" disabled>Refresh roads</button>
 <details><summary>Overlay settings</summary>
 <label>Road range <select id="range"><option>5</option><option selected>10</option><option>30</option></select> mi</label>
 <label>Opacity <input id="opacity" type="range" min="0" max="100" value="65"></label>
 <label>Smoothness <input id="smooth" type="range" min="0" max="100" value="75"></label>
-<label><input id="burn" type="checkbox" checked> Include roads in recording</label>
-<small>Flat-ground approximation. Compass and camera alignment vary by phone. Recordings have no microphone audio.</small>
+<small>Flat-ground approximation. Compass and camera alignment vary by phone.</small>
 </details><small>© OpenStreetMap contributors · Road data via Overpass</small></footer>
 <script>
 const $=id=>document.getElementById(id), video=document.querySelector('video'), canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
-const output=document.createElement('canvas'), out=output.getContext('2d');
 const rad=Math.PI/180, mile=1609.344;
-let pos=null,center=null,head=null,target=null,pitch=0,targetPitch=0,roads=[],watch=null,busy=false,started=false,last=0,lastAttempt=0,rec=null,stream=null,chunks=[],downloadUrl=null;
+let pos=null,center=null,head=null,target=null,pitch=0,targetPitch=0,roads=[],watch=null,busy=false,started=false,last=0,lastAttempt=0;
 function status(s){$('status').textContent=s}
 function distance(a,b){return Math.hypot((a.latitude-b.latitude)*111195,(a.longitude-b.longitude)*111195*Math.cos(a.latitude*rad))}
 function orientation(e){
@@ -53,7 +50,6 @@ $('start').onclick=async()=>{
   try{
     video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
     await video.play();started=true;$('start').disabled=true;
-    $('record').disabled=!(window.MediaRecorder&&canvas.captureStream);
     status('Camera started. Waiting for GPS.');
     if(navigator.geolocation)watch=navigator.geolocation.watchPosition(p=>{
       pos=p.coords;$('load').disabled=false;
@@ -108,32 +104,7 @@ function draw(now){
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
   cameraFrame(ctx,w,h);overlay(ctx,w,h);
   $('heading').textContent=head===null?'Compass unavailable':Math.round(head)%360+'° '+['N','NE','E','SE','S','SW','W','NW'][Math.round(head/45)%8];
-  if(rec&&rec.state==='recording'){
-    if($('burn').checked)out.drawImage(canvas,0,0,output.width,output.height);
-    else cameraFrame(out,output.width,output.height);
-  }
   requestAnimationFrame(draw);
 }
-$('record').onclick=()=>{
-  if(rec&&rec.state==='recording'){rec.stop();return}
-  if(!started)return;
-  if(downloadUrl){URL.revokeObjectURL(downloadUrl);downloadUrl=null;$('download').replaceChildren()}
-  output.width=canvas.width;output.height=canvas.height;
-  if($('burn').checked)out.drawImage(canvas,0,0);else cameraFrame(out,output.width,output.height);
-  try{
-    stream=output.captureStream(30);
-    const mime=['video/mp4','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
-    rec=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);chunks=[];
-    rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-    rec.onstop=()=>{
-      const type=rec.mimeType||chunks[0]?.type||'video/webm',blob=new Blob(chunks,{type});
-      if(blob.size){downloadUrl=URL.createObjectURL(blob);const a=document.createElement('a');a.href=downloadUrl;a.download='WanderVision-'+new Date().toISOString().replace(/[:.]/g,'-')+(type.includes('mp4')?'.mp4':'.webm');a.textContent='Save recording';$('download').replaceChildren(a)}
-      else status('Recording was empty. Try again.');
-      stream.getTracks().forEach(t=>t.stop());$('record').textContent='● Record';$('record').classList.remove('active');$('burn').disabled=false;
-    };
-    rec.onerror=()=>status('Recording error. Try a shorter clip.');
-    rec.start(1000);$('record').textContent='■ Stop';$('record').classList.add('active');$('burn').disabled=true;
-  }catch(e){stream?.getTracks().forEach(t=>t.stop());status('Recording unavailable: '+e.message)}
-};
 requestAnimationFrame(draw);
 </script></body></html>
