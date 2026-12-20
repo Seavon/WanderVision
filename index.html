@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v8</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v9</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#10191e;color:#fff;font:15px system-ui}video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}canvas{position:fixed;inset:0;width:100%;height:100%;background:#10191e}header,footer{position:fixed;left:10px;right:10px;border-radius:12px;background:#102029df;padding:10px}header{top:max(10px,env(safe-area-inset-top))}footer{bottom:max(10px,env(safe-area-inset-bottom))}button,select{background:#29414c;color:white;border:1px solid #77939d;border-radius:8px;padding:8px;margin:2px}button:disabled{opacity:.5}small{display:block;color:#c6d8df;margin-top:4px}input[type=range]{width:100%}details{margin-top:4px}a{color:#a5e8ff}
 footer details{max-height:55vh;overflow:auto}label{display:block}#mode{font-weight:bold;color:#a5e8ff}button{touch-action:manipulation}header{background:linear-gradient(#102029c9,#10202955);padding:8px}footer{background:#102029bb;padding:7px}footer small{font-size:10px}#status{font-size:11px}#compassStrip{width:100%;height:42px;background:transparent;position:static;display:block}body.running #start{display:none}body.clean header small,body.clean footer .credits,body.clean #modehint{display:none}body.clean footer{background:transparent}body.clean footer details:not([open]){background:#10202999;border-radius:8px;padding:5px}#mode{font-size:12px}button{padding:7px} .credits{font-size:10px}#settingsPanel{position:fixed;inset:auto 10px max(10px,env(safe-area-inset-bottom)) 10px;max-height:82dvh;overflow:auto;background:#102029f5;border:1px solid #66818b;border-radius:14px;padding:12px;z-index:10}#settingsPanel[hidden]{display:none}#settingsTop{position:sticky;top:0;background:#102029;display:flex;align-items:center;justify-content:space-between;z-index:1;padding:4px}body.clean header,body.clean footer{display:none}#restore{position:fixed;bottom:12px;right:12px;z-index:11;display:none}body.clean #restore{display:block}header{background:linear-gradient(#10202999,#10202922)}#status{font-size:11px}</style></head><body>
 <video autoplay playsinline muted></video><canvas></canvas>
-<header><b>WanderVision v8</b> · <span id="heading">Compass unavailable</span><canvas id="compassStrip"></canvas><small id="status" role="status">Tap Start outdoors. Experimental X-ray overlay, not for navigation.</small></header>
+<header><b>WanderVision v9</b> · <span id="heading">Compass unavailable</span><canvas id="compassStrip"></canvas><small id="status" role="status">Tap Start outdoors. Experimental X-ray overlay, not for navigation.</small></header>
 <footer><button id="start">Start camera &amp; GPS</button><button id="refresh" disabled>Refresh</button>
-<button id="clean">Clean view</button><button id="full">⛶</button><button id="mode">Enhanced X-ray</button><small id="modehint">Illustrative depth · not exact alignment</small><button id="settingsOpen">⚙ Settings</button></footer><section id="settingsPanel" hidden><div id="settingsTop"><b>Overlay settings</b><button id="settingsClose">✕ Close</button></div><label><input id="mesh" type="checkbox"> Terrain mesh (estimated)</label>
+<button id="clean">Clean view</button><button id="full">⛶</button><button id="mode">Enhanced X-ray</button><small id="modehint">Illustrative depth · not exact alignment</small><button id="settingsOpen">⚙ Settings</button></footer><section id="settingsPanel" hidden><div id="settingsTop"><b>Overlay settings</b><button id="settingsClose">✕ Close</button></div><label><input id="mesh" type="checkbox"> Terrain surface (estimated)</label>
 <label><input id="showroads" type="checkbox" checked> Roads</label><label><input id="showtowns" type="checkbox" checked> Towns</label><label><input id="showpeaks" type="checkbox" checked> Mountain peaks</label><label>Range <select id="range"><option>5</option><option selected>10</option><option>30</option></select> mi</label>
 <label>Line opacity <input id="opacity" type="range" min="0" max="100" value="45"></label>
 <label>Compass smoothing <input id="smooth" type="range" min="0" max="100" value="65"></label>
@@ -28,7 +28,7 @@ let pendingRefresh=false;let landmarks=[],landmarkState=''; const strip=$('compa
 $('settingsOpen').onclick=()=>{$('settingsPanel').hidden=false};$('settingsClose').onclick=()=>{$('settingsPanel').hidden=true};$('clean').onclick=()=>{$('settingsPanel').hidden=true;document.body.classList.add('clean')};$('restore').onclick=()=>document.body.classList.remove('clean');
 $('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();else say('Fullscreen unavailable in this browser.')}catch(e){say('Fullscreen unavailable in this browser.')}};
 let enhanced=true;try{enhanced=localStorage.getItem('wv6mode')!=='real'}catch(e){}
-function modeUI(){$('mode').textContent=enhanced?'Enhanced X-ray':'Realistic AR';$('modehint').textContent=enhanced?'Illustrative depth · dashed = estimated terrain obstruction':'Approximate geographic alignment · not for navigation';}
+function modeUI(){$('mode').textContent=enhanced?'Enhanced X-ray':'Realistic AR';$('modehint').textContent=enhanced?'Elevated virtual view · illustrative, not aligned · dashed = estimated obstruction':'Approximate geographic alignment · not for navigation';}
 $('mode').onclick=()=>{enhanced=!enhanced;modeUI();try{localStorage.setItem('wv6mode',enhanced?'enhanced':'real')}catch(e){}};modeUI();
 const settings=['range','opacity','smooth','horizon','compass','fov','eye','depth','xray','showroads','showtowns','showpeaks','mesh'];
 function saveSettings(){try{localStorage.setItem('wv5',JSON.stringify(Object.fromEntries(settings.map(id=>[id,$(id).type==='checkbox'?$(id).checked:$(id).value]))))}catch(e){} $('calvalues').textContent='Horizon '+$('horizon').value+'° · Eye '+$('eye').value+' m · Depth '+$('depth').value+'×';}
@@ -37,7 +37,10 @@ for(const id of settings)$(id).addEventListener('input',()=>{saveSettings();if(i
 $('calibrate').onclick=()=>{if(heading===null)return say('Start camera and hold phone level first.');$('horizon').value=Math.max(-45,Math.min(45,-pitch));saveSettings();say('Level horizon calibrated. Fine tune if needed.');};
 $('reset').onclick=()=>{for(const [id,v] of Object.entries({horizon:0,compass:0,eye:1.7,depth:1,fov:65}))$(id).value=v;saveSettings();prepare()};
 saveSettings();
-const rings=[.004,.01,.025,.06,.13,.28,.55,1], bearings=24;
+const rings=[.004,.01,.025,.06,.13,.22,.35,.5,.7,1], bearings=36;
+let coverage=0;
+function cached(center,radius){try{const c=JSON.parse(localStorage.getItem("wv9map")||"null");return c&&c.radius>=radius&&distance(center,c.center)<Math.min(500,c.radius*.03)?c:null}catch(e){return null}}
+function storeMap(center,radius){try{localStorage.setItem("wv9map",JSON.stringify({center,radius,roads,terrain,landmarks,time:Date.now()}))}catch(e){}}
 function say(s){$('status').textContent=s}
 function wrap(a){return (a%360+360)%360}
 function delta(a,b){return wrap(a-b+180)-180}
@@ -106,16 +109,15 @@ async function refresh(){
  if(!pos)return;if(busy){pendingRefresh=true;return;}
  busy=true;lastAttempt=Date.now();
  const center={latitude:pos.latitude,longitude:pos.longitude},radius=Number($('range').value)*MILE;
- say('Loading roads and terrain…');
+ const c=cached(center,radius); if(c){roads=c.roads;terrain=c.terrain;landmarks=c.landmarks;roadCenter=c.center;coverage=c.radius;prepare();} say(c?'Showing saved map · updating…':'Loading roads and terrain…');
  const fetchJSON=async(url,options={})=>{
   const c=new AbortController(),timer=setTimeout(()=>c.abort(),45000);
   try{const r=await fetch(url,{...options,signal:c.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json()}finally{clearTimeout(timer)}
  };
  const roadTask=async()=>{
   const q='[out:json][timeout:35];way(around:'+Math.round(radius)+','+center.latitude+','+center.longitude+')[highway~"^(motorway|trunk|primary)$"];out geom;';
-  const data=await fetchJSON('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q})});
-  if(!Array.isArray(data.elements))throw Error('Invalid roads');
-  roads=data.elements.filter(r=>r.geometry?.length>1);roadCenter=center;
+  let data;for(const endpoint of ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){try{const r=await fetchJSON(endpoint,{method:'POST',body:new URLSearchParams({data:q})});if(!Array.isArray(r.elements)||r.remark)throw Error('Incomplete roads');data=r;break}catch(e){}}if(!data)throw Error('Road services unavailable');
+  roads=data.elements.filter(r=>r.geometry?.length>1);roadCenter=center;coverage=radius;
  };
  const terrainTask=async()=>{
   const pts=[center];
@@ -134,10 +136,11 @@ async function refresh(){
  landmarks=data.elements.filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.tags?.name).map(p=>({latitude:p.lat,longitude:p.lon,name:p.tags.name,peak:p.tags.natural==='peak',ele:parseFloat(p.tags.ele)}));
  };
  const results=await Promise.allSettled([roadTask(),terrainTask(),landmarkTask()]);
- if(results[2].status==='rejected'){landmarks=[];landmarkState=' · landmarks unavailable'}else landmarkState=' · '+landmarks.length+' landmarks';
- if(results[1].status==='rejected')terrain=null;
+ if(results[2].status==='rejected'){landmarkState=landmarks.length?' · retained landmarks':' · landmarks unavailable'}else landmarkState=' · '+landmarks.length+' landmarks';
+ if(results[1].status==='rejected'&&(!terrain||distance(center,terrain.center)>500||terrain.radius<radius))terrain=null;
+ if(results[0].status==='fulfilled'&&results[1].status==='fulfilled'&&results[2].status==='fulfilled')storeMap(center,radius);
  prepare();busy=false;if(pendingRefresh){pendingRefresh=false;setTimeout(refresh,0);}
- if(results[0].status==='rejected')say('Road service unavailable. Tap Refresh to retry.');
+ if(results[0].status==='rejected')say(roads.length?'Road update failed · retained roads ('+Math.round(coverage/MILE)+' mi coverage)'+landmarkState:'Road service unavailable. Tap Refresh to retry.');
  else if(!terrain)say('Elevation unavailable. Showing approximate bearings only.');
  else say('Terrain estimated · '+roads.length+' roads'+landmarkState);
 }
@@ -182,23 +185,21 @@ function frame(now){
  if(heading!==null&&pos){
   const bearing=wrap(heading+Number($('compass').value)),tilt=(pitch+Number($('horizon').value))*RAD;
   const focal=h/(2*Math.tan(Number($('fov').value)*RAD/2)),cos=Math.cos(tilt),sin=Math.sin(tilt);
+  const lift=enhanced?Number($('depth').value)*120:0;
+  function project(v){const a=delta(v.a,bearing)*RAD,f=v.d*Math.cos(a),side=v.d*Math.sin(a),up=v.up-lift,z=f*cos+up*sin;return z>2?{x:w/2+side*focal/z,y:h/2-(up*cos-f*sin)*focal/z,d:v.d,hidden:v.hidden}:null;}
   if(terrain&&$('mesh').checked){
    const base=terrainAt(pos),grid=[];
-   if(base!==null){for(let k=0;k<rings.length;k++){const row=[];for(let i=0;i<bearings;i++){const p=destination(terrain.center,i*360/bearings,rings[k]*terrain.radius),v=polar(pos,p),a=delta(v.a,bearing)*RAD,f=v.d*Math.cos(a),side=v.d*Math.sin(a),up=(terrain.values[k*bearings+i]-base-Number($('eye').value)-v.d*v.d/(2*EARTH))*(enhanced?Math.min(3,Number($('depth').value)):1),z=f*cos+up*sin;const spread=enhanced?h*.22*Math.min(1,Math.max(.2,Number($('depth').value)/4))*Math.exp(-v.d/(Number($('range').value)*MILE*.24)):0;row.push(z>2?{x:w/2+side*focal/z,y:h/2-(up*cos-f*sin)*focal/z+spread}:null)}grid.push(row)}
-   ctx.strokeStyle='#8be4ce';ctx.globalAlpha=.22;ctx.lineWidth=.8;ctx.beginPath();const edge=(a,b)=>{if(a&&b&&Math.hypot(a.x-b.x,a.y-b.y)<w*.85){ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y)}};for(let k=0;k<grid.length;k++)for(let i=0;i<bearings;i++){edge(grid[k][i],grid[k][(i+1)%bearings]);if(k)edge(grid[k][i],grid[k-1][i])}ctx.stroke();ctx.globalAlpha=1;}}
+   if(base!==null){for(let k=0;k<rings.length;k++){const row=[];for(let i=0;i<bearings;i++){const p=destination(terrain.center,i*360/bearings,rings[k]*terrain.radius),v=polar(pos,p);row.push(project({...v,up:terrain.values[k*bearings+i]-base-Number($('eye').value)-v.d*v.d/(2*EARTH)}))}grid.push(row)}
+   const faces=[];for(let k=1;k<grid.length;k++)for(let i=0;i<bearings;i++){const j=(i+1)%bearings;for(const pts of [[grid[k-1][i],grid[k][i],grid[k][j]],[grid[k-1][i],grid[k][j],grid[k-1][j]]])if(pts.every(p=>p&&Math.abs(p.x)<w*4&&Math.abs(p.y)<h*4))faces.push(pts)}
+   faces.sort((a,b)=>b.reduce((n,p)=>n+p.d,0)-a.reduce((n,p)=>n+p.d,0));ctx.lineWidth=.65;for(const pts of faces){ctx.beginPath();ctx.moveTo(pts[0].x,pts[0].y);for(const p of pts.slice(1))ctx.lineTo(p.x,p.y);ctx.closePath();ctx.fillStyle='rgba(32,115,105,.09)';ctx.fill();ctx.strokeStyle='rgba(130,230,210,.19)';ctx.stroke()}}}
   const groups=new Map();
   for(const road of ($('showroads').checked?prepared:[])){
    if(!road.name)continue;
    let last=null,lines=[],best=null;
    for(const p of road.points){
     if(!p){last=null;continue}
-    const a=delta(p.a,bearing)*RAD,forward=p.d*Math.cos(a),side=p.d*Math.sin(a);
-    const up=p.up*(enhanced?Math.min(3,Number($('depth').value)):1),depth=forward*cos+up*sin,vertical=up*cos-forward*sin;
-    if(depth<=2){last=null;continue}
-    const spread=enhanced?h*.22*Math.min(1,Math.max(.2,Number($('depth').value)/4))*Math.exp(-p.d/(Number($('range').value)*MILE*.24)):0;
-    const x=w/2+side*focal/depth,y=h/2-vertical*focal/depth+spread;
+    const point=project(p);if(!point){last=null;continue}const {x,y}=point;
     if(x< -w*.2||x>w*1.2||y<0||y>h){last=null;continue}
-    const point={x,y,d:p.d,hidden:p.hidden};
     if(last&&Math.hypot(x-last.x,y-last.y)<w*.6)lines.push([last,point]);
     if(x>16&&x<w-16&&y>70&&y<h-130&&(!best||p.d<best.d))best=point;
     last=point;
