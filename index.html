@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v5</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v6</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#10191e;color:#fff;font:15px system-ui}video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}canvas{position:fixed;inset:0;width:100%;height:100%;background:#10191e}header,footer{position:fixed;left:10px;right:10px;border-radius:12px;background:#102029df;padding:10px}header{top:max(10px,env(safe-area-inset-top))}footer{bottom:max(10px,env(safe-area-inset-bottom))}button,select{background:#29414c;color:white;border:1px solid #77939d;border-radius:8px;padding:8px;margin:2px}button:disabled{opacity:.5}small{display:block;color:#c6d8df;margin-top:4px}input[type=range]{width:100%}details{margin-top:4px}a{color:#a5e8ff}
-</style></head><body>
+footer details{max-height:55vh;overflow:auto}label{display:block}#mode{font-weight:bold;color:#a5e8ff}button{touch-action:manipulation}</style></head><body>
 <video autoplay playsinline muted></video><canvas></canvas>
-<header><b>WanderVision v5</b> · <span id="heading">Compass unavailable</span><small id="status" role="status">Tap Start outdoors. Experimental X-ray overlay, not for navigation.</small></header>
+<header><b>WanderVision v6</b> · <span id="heading">Compass unavailable</span><small id="status" role="status">Tap Start outdoors. Experimental X-ray overlay, not for navigation.</small></header>
 <footer><button id="start">Start camera &amp; GPS</button><button id="refresh" disabled>Refresh</button>
-<details><summary>Overlay settings</summary>
+<button id="mode">Enhanced X-ray</button><small id="modehint">Illustrative depth · not exact alignment</small><details><summary>Overlay settings</summary>
 <label>Range <select id="range"><option>5</option><option selected>10</option><option>30</option></select> mi</label>
 <label>Line opacity <input id="opacity" type="range" min="0" max="100" value="45"></label>
 <label>Compass smoothing <input id="smooth" type="range" min="0" max="100" value="65"></label>
@@ -24,6 +24,9 @@
 const $=id=>document.getElementById(id), video=document.querySelector('video'), canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const RAD=Math.PI/180, EARTH=6371000, MILE=1609.344;
 let pos=null,roadCenter=null,terrain=null,roads=[],prepared=[],fallback=[],heading=null,target=null,pitch=0,targetPitch=0,started=false,busy=false,lastAttempt=0,anchor=null,lastFrame=0;
+let enhanced=true;try{enhanced=localStorage.getItem('wv6mode')!=='real'}catch(e){}
+function modeUI(){$('mode').textContent=enhanced?'Enhanced X-ray':'Realistic AR';$('modehint').textContent=enhanced?'Illustrative depth · dashed = estimated terrain obstruction':'Approximate geographic alignment · not for navigation';}
+$('mode').onclick=()=>{enhanced=!enhanced;modeUI();try{localStorage.setItem('wv6mode',enhanced?'enhanced':'real')}catch(e){}};modeUI();
 const settings=['range','opacity','smooth','horizon','compass','fov','eye','depth','xray'];
 function saveSettings(){try{localStorage.setItem('wv5',JSON.stringify(Object.fromEntries(settings.map(id=>[id,$(id).type==='checkbox'?$(id).checked:$(id).value]))))}catch(e){} $('calvalues').textContent='Horizon '+$('horizon').value+'° · Eye '+$('eye').value+' m · Depth '+$('depth').value+'×';}
 try{const saved=JSON.parse(localStorage.getItem('wv5')||'{}');for(const id of settings)if(id in saved){if($(id).type==='checkbox')$(id).checked=!!saved[id];else $(id).value=saved[id]}}catch(e){}
@@ -31,7 +34,7 @@ for(const id of settings)$(id).addEventListener('input',()=>{saveSettings();if(i
 $('calibrate').onclick=()=>{if(heading===null)return say('Start camera and hold phone level first.');$('horizon').value=Math.max(-45,Math.min(45,-pitch));saveSettings();say('Level horizon calibrated. Fine tune if needed.');};
 $('reset').onclick=()=>{for(const [id,v] of Object.entries({horizon:0,compass:0,eye:1.7,depth:1,fov:65}))$(id).value=v;saveSettings();prepare()};
 saveSettings();
-const rings=[.004,.01,.025,.06,.13,.28,.55,1], bearings=12;
+const rings=[.004,.01,.025,.06,.13,.28,.55,1], bearings=24;
 function say(s){$('status').textContent=s}
 function wrap(a){return (a%360+360)%360}
 function delta(a,b){return wrap(a-b+180)-180}
@@ -91,7 +94,7 @@ function prepare(){
   for(const raw of road.geometry){
    const p={latitude:raw.lat,longitude:raw.lon},v=polar(observer,p),height=terrainAt(p);
    if(height===null||v.d<2||v.d>Number($('range').value)*MILE||(!$('xray').checked&&!visible(p,height,observer,terrain))){points.push(null);continue}
-   points.push({...v,up:height-base-Number($('eye').value)-v.d*v.d/(2*EARTH)});
+   points.push({...v,hidden:!visible(p,height,observer,terrain),up:height-base-Number($('eye').value)-v.d*v.d/(2*EARTH)});
   }
   prepared.push({name:(road.tags?.ref||road.tags?.name||'').split(';')[0].trim(),points,major:road.tags?.highway==='motorway'});
  }
@@ -115,7 +118,9 @@ async function refresh(){
   const pts=[center];
   for(const r of rings)for(let i=0;i<bearings;i++)pts.push(destination(center,i*360/bearings,r*radius));
   const params=new URLSearchParams({latitude:pts.map(p=>p.latitude.toFixed(5)).join(','),longitude:pts.map(p=>p.longitude.toFixed(5)).join(',')});
-  const data=await fetchJSON('https://api.open-meteo.com/v1/elevation?'+params);
+  const chunks=[];for(let i=0;i<pts.length;i+=80)chunks.push(pts.slice(i,i+80));
+  const responses=await Promise.all(chunks.map(chunk=>fetchJSON('https://api.open-meteo.com/v1/elevation?'+new URLSearchParams({latitude:chunk.map(p=>p.latitude.toFixed(5)).join(','),longitude:chunk.map(p=>p.longitude.toFixed(5)).join(',')}))));
+  const data={elevation:responses.flatMap(r=>r.elevation||[])};
   if(!Array.isArray(data.elevation)||data.elevation.length!==pts.length||!data.elevation.every(Number.isFinite))throw Error('Invalid elevation');
   terrain={center,radius,base:data.elevation[0],values:data.elevation.slice(1)};
  };
@@ -174,32 +179,46 @@ function frame(now){
    for(const p of road.points){
     if(!p){last=null;continue}
     const a=delta(p.a,bearing)*RAD,forward=p.d*Math.cos(a),side=p.d*Math.sin(a);
-    const up=p.up*Number($('depth').value),depth=forward*cos+up*sin,vertical=up*cos-forward*sin;
+    const up=p.up*(enhanced?Math.min(3,Number($('depth').value)):1),depth=forward*cos+up*sin,vertical=up*cos-forward*sin;
     if(depth<=2){last=null;continue}
-    const x=w/2+side*focal/depth,y=h/2-vertical*focal/depth;
+    const spread=enhanced?h*.32*Math.min(1,Math.max(.2,Number($('depth').value)/4))*Math.exp(-p.d/(Number($('range').value)*MILE*.24)):0;
+    const x=w/2+side*focal/depth,y=h/2-vertical*focal/depth+spread;
     if(x< -w*.2||x>w*1.2||y<0||y>h){last=null;continue}
-    const point={x,y,d:p.d};
+    const point={x,y,d:p.d,hidden:p.hidden};
     if(last&&Math.hypot(x-last.x,y-last.y)<w*.6)lines.push([last,point]);
     if(x>16&&x<w-16&&y>70&&y<h-130&&(!best||p.d<best.d))best=point;
     last=point;
    }
-   if(!best)continue;
+   if(!best&&!lines.length)continue;
    let group=groups.get(road.name);
    if(!group){group={name:road.name,lines:[],best,major:road.major};groups.set(road.name,group)}
-   group.lines.push(...lines);if(best.d<group.best.d)group.best=best;
+   group.lines.push(...lines);if(best&&(!group.best||best.d<group.best.d))group.best=best;
   }
-  const selected=[...groups.values()].sort((a,b)=>a.best.d-b.best.d).slice(0,3),boxes=[];
-  for(const road of selected){
-   ctx.globalAlpha=Number($('opacity').value)/100;ctx.strokeStyle=road.major?'#ffd45d':'#72e7ff';ctx.lineWidth=1.5;
-   ctx.beginPath();for(const [a,b] of road.lines){ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y)}ctx.stroke();
-   ctx.globalAlpha=1;ctx.font='12px system-ui';
-   const label=road.name+' · '+(road.best.d/MILE).toFixed(1)+' mi',bw=ctx.measureText(label).width+10;
+  const selected=[...groups.values()].sort((a,b)=>(a.best?.d??Infinity)-(b.best?.d??Infinity)).slice(0,8),boxes=[];
+  ctx.lineCap='round';ctx.lineJoin='round';
+  for(const road of [...selected].reverse()){
+   const color=road.major?'#ffd45d':'#72e7ff';
+   for(const [a,b] of road.lines){
+    const d=(a.d+b.d)/2,near=1/(1+d/2200),hidden=a.hidden||b.hidden;
+    const alpha=Number($('opacity').value)/100*(.35+.65*near)*(hidden?.65:1);
+    ctx.setLineDash(hidden?[6,5]:[]);ctx.strokeStyle=color;
+    ctx.globalAlpha=alpha*.22;ctx.lineWidth=3+near*8;ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+    ctx.globalAlpha=alpha;ctx.lineWidth=1.1+near*3;ctx.stroke();
+   }
+  }
+  ctx.setLineDash([]);ctx.globalAlpha=1;
+  for(const road of selected.slice(0,4)){
+   if(!road.best)continue;
+   ctx.font='bold 12px system-ui';
+   const label=road.name+' · '+(road.best.d/MILE).toFixed(1)+' mi',bw=ctx.measureText(label).width+16;
    if(bw>w-8)continue;
-   const x=Math.max(4,Math.min(w-bw-4,road.best.x-bw/2));let y=road.best.y-22;
-   const clash=()=>boxes.some(b=>x<b.x+b.w+5&&x+bw+5>b.x&&y<b.y+23&&y+23>b.y);
-   while(clash()&&y>80)y-=24;
-   if(y<75||clash())continue;
-   boxes.push({x,y,w:bw});ctx.fillStyle='#102029df';ctx.fillRect(x,y,bw,20);ctx.fillStyle='white';ctx.fillText(label,x+5,y+14);
+   const x=Math.max(4,Math.min(w-bw-4,road.best.x-bw/2));let y=road.best.y-34;
+   const clash=()=>boxes.some(b=>x<b.x+b.w+5&&x+bw+5>b.x&&y<b.y+28&&y+28>b.y);
+   while(clash()&&y>90)y-=30;
+   if(y<85||clash())continue;
+   boxes.push({x,y,w:bw});ctx.strokeStyle=road.major?'#ffd45d':'#72e7ff';ctx.lineWidth=1;
+   ctx.beginPath();ctx.moveTo(road.best.x,road.best.y);ctx.lineTo(x+bw/2,y+24);ctx.stroke();
+   ctx.fillStyle='#102029ee';ctx.beginPath();ctx.roundRect(x,y,bw,24,7);ctx.fill();ctx.stroke();ctx.fillStyle='white';ctx.fillText(label,x+8,y+16);
   }
   if(!terrain&&roads.length){
    // Bearing-only fallback with no claim of terrain alignment.
