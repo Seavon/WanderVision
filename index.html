@@ -1,13 +1,13 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v6</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v7</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#10191e;color:#fff;font:15px system-ui}video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}canvas{position:fixed;inset:0;width:100%;height:100%;background:#10191e}header,footer{position:fixed;left:10px;right:10px;border-radius:12px;background:#102029df;padding:10px}header{top:max(10px,env(safe-area-inset-top))}footer{bottom:max(10px,env(safe-area-inset-bottom))}button,select{background:#29414c;color:white;border:1px solid #77939d;border-radius:8px;padding:8px;margin:2px}button:disabled{opacity:.5}small{display:block;color:#c6d8df;margin-top:4px}input[type=range]{width:100%}details{margin-top:4px}a{color:#a5e8ff}
-footer details{max-height:55vh;overflow:auto}label{display:block}#mode{font-weight:bold;color:#a5e8ff}button{touch-action:manipulation}</style></head><body>
+footer details{max-height:55vh;overflow:auto}label{display:block}#mode{font-weight:bold;color:#a5e8ff}button{touch-action:manipulation}header{background:linear-gradient(#102029c9,#10202955);padding:8px}footer{background:#102029bb;padding:7px}footer small{font-size:10px}#status{font-size:11px}#compassStrip{width:100%;height:42px;background:transparent;position:static;display:block}body.running #start{display:none}body.clean header small,body.clean footer .credits,body.clean #modehint{display:none}body.clean footer{background:transparent}body.clean footer details:not([open]){background:#10202999;border-radius:8px;padding:5px}#mode{font-size:12px}button{padding:7px} .credits{font-size:10px}</style></head><body>
 <video autoplay playsinline muted></video><canvas></canvas>
-<header><b>WanderVision v6</b> · <span id="heading">Compass unavailable</span><small id="status" role="status">Tap Start outdoors. Experimental X-ray overlay, not for navigation.</small></header>
+<header><b>WanderVision v7</b> · <span id="heading">Compass unavailable</span><canvas id="compassStrip"></canvas><small id="status" role="status">Tap Start outdoors. Experimental X-ray overlay, not for navigation.</small></header>
 <footer><button id="start">Start camera &amp; GPS</button><button id="refresh" disabled>Refresh</button>
-<button id="mode">Enhanced X-ray</button><small id="modehint">Illustrative depth · not exact alignment</small><details><summary>Overlay settings</summary>
-<label>Range <select id="range"><option>5</option><option selected>10</option><option>30</option></select> mi</label>
+<button id="clean">Clean view</button><button id="full">⛶</button><button id="mode">Enhanced X-ray</button><small id="modehint">Illustrative depth · not exact alignment</small><details><summary>Overlay settings</summary>
+<label><input id="showroads" type="checkbox" checked> Roads</label><label><input id="showtowns" type="checkbox" checked> Towns</label><label><input id="showpeaks" type="checkbox" checked> Mountain peaks</label><label>Range <select id="range"><option>5</option><option selected>10</option><option>30</option></select> mi</label>
 <label>Line opacity <input id="opacity" type="range" min="0" max="100" value="45"></label>
 <label>Compass smoothing <input id="smooth" type="range" min="0" max="100" value="65"></label>
 <label>Horizon adjustment <input id="horizon" type="range" min="-45" max="45" value="0"></label>
@@ -18,16 +18,19 @@ footer details{max-height:55vh;overflow:auto}label{display:block}#mode{font-weig
 <label><input id="xray" type="checkbox" checked> X-ray roads behind terrain</label>
 <button id="calibrate">Calibrate level horizon</button><button id="reset">Reset calibration</button><small id="calvalues"></small>
 <small>Adjust the horizon if labels sit too high or low. Camera field of view is estimated.</small></details>
-<small>Roads © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Elevation <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noopener">Open-Meteo / Copernicus</a></small>
+<small class="credits">Roads and landmarks © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Elevation <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noopener">Open-Meteo / Copernicus</a></small>
 </footer>
 <script>
 const $=id=>document.getElementById(id), video=document.querySelector('video'), canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const RAD=Math.PI/180, EARTH=6371000, MILE=1609.344;
 let pos=null,roadCenter=null,terrain=null,roads=[],prepared=[],fallback=[],heading=null,target=null,pitch=0,targetPitch=0,started=false,busy=false,lastAttempt=0,anchor=null,lastFrame=0;
+let landmarks=[],landmarkState=''; const strip=$('compassStrip'),sc=strip.getContext('2d');
+$('clean').onclick=()=>{const on=document.body.classList.toggle('clean');$('clean').textContent=on?'Show info':'Clean view'};
+$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();else say('Fullscreen unavailable in this browser.')}catch(e){say('Fullscreen unavailable in this browser.')}};
 let enhanced=true;try{enhanced=localStorage.getItem('wv6mode')!=='real'}catch(e){}
 function modeUI(){$('mode').textContent=enhanced?'Enhanced X-ray':'Realistic AR';$('modehint').textContent=enhanced?'Illustrative depth · dashed = estimated terrain obstruction':'Approximate geographic alignment · not for navigation';}
 $('mode').onclick=()=>{enhanced=!enhanced;modeUI();try{localStorage.setItem('wv6mode',enhanced?'enhanced':'real')}catch(e){}};modeUI();
-const settings=['range','opacity','smooth','horizon','compass','fov','eye','depth','xray'];
+const settings=['range','opacity','smooth','horizon','compass','fov','eye','depth','xray','showroads','showtowns','showpeaks'];
 function saveSettings(){try{localStorage.setItem('wv5',JSON.stringify(Object.fromEntries(settings.map(id=>[id,$(id).type==='checkbox'?$(id).checked:$(id).value]))))}catch(e){} $('calvalues').textContent='Horizon '+$('horizon').value+'° · Eye '+$('eye').value+' m · Depth '+$('depth').value+'×';}
 try{const saved=JSON.parse(localStorage.getItem('wv5')||'{}');for(const id of settings)if(id in saved){if($(id).type==='checkbox')$(id).checked=!!saved[id];else $(id).value=saved[id]}}catch(e){}
 for(const id of settings)$(id).addEventListener('input',()=>{saveSettings();if(id==='eye'||id==='xray')prepare()});
@@ -124,12 +127,20 @@ async function refresh(){
   if(!Array.isArray(data.elevation)||data.elevation.length!==pts.length||!data.elevation.every(Number.isFinite))throw Error('Invalid elevation');
   terrain={center,radius,base:data.elevation[0],values:data.elevation.slice(1)};
  };
- const results=await Promise.allSettled([roadTask(),terrainTask()]);
+ const landmarkTask=async()=>{
+ const r=Math.round(radius),loc=r+','+center.latitude+','+center.longitude;
+ const q='[out:json][timeout:25];(node(around:'+loc+')[place~"^(city|town|village)$"][name];node(around:'+loc+')[natural=peak][name];);out tags center;';
+ const data=await fetchJSON('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q})});
+ if(!Array.isArray(data.elements))throw Error('Invalid landmarks');
+ landmarks=data.elements.filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)&&p.tags?.name).map(p=>({latitude:p.lat,longitude:p.lon,name:p.tags.name,peak:p.tags.natural==='peak',ele:parseFloat(p.tags.ele)}));
+ };
+ const results=await Promise.allSettled([roadTask(),terrainTask(),landmarkTask()]);
+ if(results[2].status==='rejected'){landmarks=[];landmarkState=' · landmarks unavailable'}else landmarkState=' · '+landmarks.length+' landmarks';
  if(results[1].status==='rejected')terrain=null;
  prepare();busy=false;
  if(results[0].status==='rejected')say('Road service unavailable. Tap Refresh to retry.');
  else if(!terrain)say('Elevation unavailable. Showing approximate bearings only.');
- else say('Terrain estimated · '+roads.length+' road segments loaded.');
+ else say('Terrain estimated · '+roads.length+' roads'+landmarkState);
 }
 function orient(e){
  const a=e.webkitCompassHeading!=null?e.webkitCompassHeading:e.absolute&&e.alpha!=null?wrap(360-e.alpha):null;
@@ -143,7 +154,7 @@ $('start').onclick=async()=>{
  try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function')await DeviceOrientationEvent.requestPermission()}catch(e){}
  try{
   video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}},audio:false});
-  await video.play();started=true;$('start').disabled=true;say('Waiting for GPS…');
+  await video.play();started=true;document.body.classList.add('running');$('start').disabled=true;say('Waiting for GPS…');
   if(!navigator.geolocation)return say('GPS unavailable.');
   navigator.geolocation.watchPosition(p=>{
    pos=p.coords;$('refresh').disabled=false;
@@ -173,7 +184,7 @@ function frame(now){
   const bearing=wrap(heading+Number($('compass').value)),tilt=(pitch+Number($('horizon').value))*RAD;
   const focal=h/(2*Math.tan(Number($('fov').value)*RAD/2)),cos=Math.cos(tilt),sin=Math.sin(tilt);
   const groups=new Map();
-  for(const road of prepared){
+  for(const road of ($('showroads').checked?prepared:[])){
    if(!road.name)continue;
    let last=null,lines=[],best=null;
    for(const p of road.points){
@@ -220,7 +231,36 @@ function frame(now){
    ctx.beginPath();ctx.moveTo(road.best.x,road.best.y);ctx.lineTo(x+bw/2,y+24);ctx.stroke();
    ctx.fillStyle='#102029ee';ctx.beginPath();ctx.roundRect(x,y,bw,24,7);ctx.fill();ctx.stroke();ctx.fillStyle='white';ctx.fillText(label,x+8,y+16);
   }
-  if(!terrain&&roads.length){
+  // Landmark markers use true bearings, not illustrative road spread.
+  const base=terrainAt(pos), candidates=[];
+  for(const p of landmarks){
+   if(!(p.peak?$('showpeaks').checked:$('showtowns').checked))continue;
+   const v=polar(pos,p),a=delta(v.a,bearing)*RAD;
+   if(v.d<100||v.d>Number($('range').value)*MILE||Math.abs(a)>Math.PI/2)continue;
+   const e=p.peak&&Number.isFinite(p.ele)?p.ele:terrainAt(p);
+   const up=e!==null&&base!==null?e-base-Number($('eye').value)-v.d*v.d/(2*EARTH):0;
+   const f=v.d*Math.cos(a),z=f*cos+up*sin;if(z<=2)continue;
+   const x=w/2+v.d*Math.sin(a)*focal/z,y=h/2-(up*cos-f*sin)*focal/z;
+   if(x<15||x>w-15||y<100||y>h-150)continue;
+   candidates.push({...p,...v,x,y});
+  }
+  candidates.sort((a,b)=>a.d-b.d);
+  let towns=0,peaks=0;
+  for(const p of candidates){
+   if(p.peak?peaks>=3:towns>=3)continue;
+   ctx.font='bold 12px system-ui';
+   const label=(p.peak?'▲ ':'◆ ')+p.name+' · '+(p.d/MILE).toFixed(1)+' mi';
+   const sub=p.peak&&Number.isFinite(p.ele)?Math.round(p.ele*3.28084).toLocaleString()+' ft':'';
+   const bw=ctx.measureText(label).width+14,bh=sub?36:22;if(bw>w-8)continue;
+   const x=Math.max(4,Math.min(w-bw-4,p.x-bw/2));let y=p.y-48;
+   const clash=()=>boxes.some(b=>x<b.x+b.w+5&&x+bw+5>b.x&&y<b.y+(b.h||28)+5&&y+bh+5>b.y);
+   while(clash()&&y>115)y-=bh+6;
+   if(y<100||clash())continue;
+   boxes.push({x,y,w:bw,h:bh});if(p.peak)peaks++;else towns++;
+   ctx.strokeStyle=p.peak?'#e3c7ff':'#8af4bc';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(x+bw/2,y+bh);ctx.stroke();
+   ctx.fillStyle='#102029d9';ctx.beginPath();ctx.roundRect(x,y,bw,bh,7);ctx.fill();ctx.stroke();ctx.fillStyle='white';ctx.fillText(label,x+7,y+15);if(sub){ctx.font='11px system-ui';ctx.fillText(sub,x+7,y+29)}
+  }
+  if(!terrain&&roads.length&&$('showroads').checked){
    // Bearing-only fallback with no claim of terrain alignment.
    const names=new Map();
    for(const p of fallback){
@@ -234,6 +274,8 @@ function frame(now){
    });
   }
  }
+ const sw=Math.max(1,strip.clientWidth),sh=42;if(strip.width!==sw||strip.height!==sh){strip.width=sw;strip.height=sh}sc.clearRect(0,0,sw,sh);
+ if(heading!==null){const b=wrap(heading+Number($('compass').value)),scale=sw/100;sc.font='11px system-ui';sc.textAlign='center';for(let t=Math.floor((b-50)/5)*5;t<=b+50;t+=5){const x=sw/2+(t-b)*scale,n=wrap(t);sc.strokeStyle='#d6f5ff';sc.beginPath();sc.moveTo(x,22);sc.lineTo(x,n%15===0?33:27);sc.stroke();if(n%15===0){sc.fillStyle='white';sc.fillText(({0:'N',45:'NE',90:'E',135:'SE',180:'S',225:'SW',270:'W',315:'NW'})[n]||n+'°',x,15)}}sc.fillStyle='#7df5ff';sc.beginPath();sc.moveTo(sw/2-5,41);sc.lineTo(sw/2+5,41);sc.lineTo(sw/2,33);sc.fill()}
  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
