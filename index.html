@@ -1,18 +1,22 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v4</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>WanderVision v5</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#10191e;color:#fff;font:15px system-ui}video{position:fixed;width:1px;height:1px;opacity:0;pointer-events:none}canvas{position:fixed;inset:0;width:100%;height:100%;background:#10191e}header,footer{position:fixed;left:10px;right:10px;border-radius:12px;background:#102029df;padding:10px}header{top:max(10px,env(safe-area-inset-top))}footer{bottom:max(10px,env(safe-area-inset-bottom))}button,select{background:#29414c;color:white;border:1px solid #77939d;border-radius:8px;padding:8px;margin:2px}button:disabled{opacity:.5}small{display:block;color:#c6d8df;margin-top:4px}input[type=range]{width:100%}details{margin-top:4px}a{color:#a5e8ff}
 </style></head><body>
 <video autoplay playsinline muted></video><canvas></canvas>
-<header><b>WanderVision v4</b> · <span id="heading">Compass unavailable</span><small id="status" role="status">Tap Start outdoors. Experimental, not for navigation.</small></header>
+<header><b>WanderVision v5</b> · <span id="heading">Compass unavailable</span><small id="status" role="status">Tap Start outdoors. Experimental X-ray overlay, not for navigation.</small></header>
 <footer><button id="start">Start camera &amp; GPS</button><button id="refresh" disabled>Refresh</button>
 <details><summary>Overlay settings</summary>
 <label>Range <select id="range"><option>5</option><option selected>10</option><option>30</option></select> mi</label>
 <label>Line opacity <input id="opacity" type="range" min="0" max="100" value="45"></label>
 <label>Compass smoothing <input id="smooth" type="range" min="0" max="100" value="65"></label>
-<label>Horizon adjustment <input id="horizon" type="range" min="-20" max="20" value="0"></label>
+<label>Horizon adjustment <input id="horizon" type="range" min="-45" max="45" value="0"></label>
 <label>Compass adjustment <input id="compass" type="range" min="-30" max="30" value="0"></label>
 <label>Vertical field of view <input id="fov" type="range" min="40" max="90" value="65"></label>
+<label>Observer height (m) <input id="eye" type="range" min="1" max="30" step="0.1" value="1.7"></label>
+<label>Depth exaggeration <input id="depth" type="range" min="1" max="8" step="0.1" value="1"></label>
+<label><input id="xray" type="checkbox" checked> X-ray roads behind terrain</label>
+<button id="calibrate">Calibrate level horizon</button><button id="reset">Reset calibration</button><small id="calvalues"></small>
 <small>Adjust the horizon if labels sit too high or low. Camera field of view is estimated.</small></details>
 <small>Roads © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · Elevation <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noopener">Open-Meteo / Copernicus</a></small>
 </footer>
@@ -20,6 +24,13 @@
 const $=id=>document.getElementById(id), video=document.querySelector('video'), canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
 const RAD=Math.PI/180, EARTH=6371000, MILE=1609.344;
 let pos=null,roadCenter=null,terrain=null,roads=[],prepared=[],fallback=[],heading=null,target=null,pitch=0,targetPitch=0,started=false,busy=false,lastAttempt=0,anchor=null,lastFrame=0;
+const settings=['range','opacity','smooth','horizon','compass','fov','eye','depth','xray'];
+function saveSettings(){try{localStorage.setItem('wv5',JSON.stringify(Object.fromEntries(settings.map(id=>[id,$(id).type==='checkbox'?$(id).checked:$(id).value]))))}catch(e){} $('calvalues').textContent='Horizon '+$('horizon').value+'° · Eye '+$('eye').value+' m · Depth '+$('depth').value+'×';}
+try{const saved=JSON.parse(localStorage.getItem('wv5')||'{}');for(const id of settings)if(id in saved){if($(id).type==='checkbox')$(id).checked=!!saved[id];else $(id).value=saved[id]}}catch(e){}
+for(const id of settings)$(id).addEventListener('input',()=>{saveSettings();if(id==='eye'||id==='xray')prepare()});
+$('calibrate').onclick=()=>{if(heading===null)return say('Start camera and hold phone level first.');$('horizon').value=Math.max(-45,Math.min(45,-pitch));saveSettings();say('Level horizon calibrated. Fine tune if needed.');};
+$('reset').onclick=()=>{for(const [id,v] of Object.entries({horizon:0,compass:0,eye:1.7,depth:1,fov:65}))$(id).value=v;saveSettings();prepare()};
+saveSettings();
 const rings=[.004,.01,.025,.06,.13,.28,.55,1], bearings=12;
 function say(s){$('status').textContent=s}
 function wrap(a){return (a%360+360)%360}
@@ -54,7 +65,7 @@ function terrainAt(p,grid=terrain){
 function visible(p,height,observer,grid){
  const {d,a}=polar(observer,p),base=terrainAt(observer,grid);
  if(base===null)return false;
- const eye=base+1.7, end=height-d*d/(2*EARTH);
+ const eye=base+Number($('eye').value), end=height-d*d/(2*EARTH);
  for(const f of [.08,.16,.27,.4,.55,.7,.85,.95]){
   const r=d*f,mid=destination(observer,a,r),e=terrainAt(mid,grid);
   if(e!==null&&e-r*r/(2*EARTH)>eye+(end-eye)*f+3)return false;
@@ -79,8 +90,8 @@ function prepare(){
   const points=[];
   for(const raw of road.geometry){
    const p={latitude:raw.lat,longitude:raw.lon},v=polar(observer,p),height=terrainAt(p);
-   if(height===null||v.d<2||v.d>Number($('range').value)*MILE||!visible(p,height,observer,terrain)){points.push(null);continue}
-   points.push({...v,up:height-base-1.7-v.d*v.d/(2*EARTH)});
+   if(height===null||v.d<2||v.d>Number($('range').value)*MILE||(!$('xray').checked&&!visible(p,height,observer,terrain))){points.push(null);continue}
+   points.push({...v,up:height-base-Number($('eye').value)-v.d*v.d/(2*EARTH)});
   }
   prepared.push({name:(road.tags?.ref||road.tags?.name||'').split(';')[0].trim(),points,major:road.tags?.highway==='motorway'});
  }
@@ -163,7 +174,7 @@ function frame(now){
    for(const p of road.points){
     if(!p){last=null;continue}
     const a=delta(p.a,bearing)*RAD,forward=p.d*Math.cos(a),side=p.d*Math.sin(a);
-    const depth=forward*cos+p.up*sin,vertical=p.up*cos-forward*sin;
+    const up=p.up*Number($('depth').value),depth=forward*cos+up*sin,vertical=up*cos-forward*sin;
     if(depth<=2){last=null;continue}
     const x=w/2+side*focal/depth,y=h/2-vertical*focal/depth;
     if(x< -w*.2||x>w*1.2||y<0||y>h){last=null;continue}
